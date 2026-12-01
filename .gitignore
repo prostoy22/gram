@@ -159,5 +159,6 @@ vite.config.ts.timestamp-*
 # Память
 data.json
 
-# Локальный скрипт запуска
+# Локальный скрипты
 run.sh
+replace.sh
