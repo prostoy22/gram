@@ -16,6 +16,9 @@
   "type": "commonjs",
   "main": "bot.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node bot.js"
+  },
+  "dependencies": {
+    "grammy": "^1.48.0"
   }
 }
