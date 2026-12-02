@@ -1,0 +1,21 @@
+{
+  "name": "gram",
+  "version": "1.0.0",
+  "description": "GRAM t.me bot recreation",
+  "keywords": [],
+  "homepage": "https://github.com/prostoy22/gram#readme",
+  "bugs": {
+    "url": "https://github.com/prostoy22/gram/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prostoy22/gram.git"
+  },
+  "license": "MIT",
+  "author": "prostoi11 & BlPu",
+  "type": "commonjs",
+  "main": "bot.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  }
+}
