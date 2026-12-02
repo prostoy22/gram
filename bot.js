@@ -1,83 +1,20 @@
 require('dotenv').config();
-const { Bot } = require('grammy');
-const fs = require('fs');
+const { Bot, InputFile } = require('grammy');
+
+const { BONUS_AMOUNT, BONUS_COOLDOWN_MS, CAPTCHA_TTL_MS, ADMIN_ID } = require('./config');
+const { data, saveData, getProfile, addHistory } = require('./data');
+const { escapeHtml, displayName, userMention } = require('./helpers');
+const { generateCode, generateCaptchaImage } = require('./captcha');
 
 const bot = new Bot(process.env.BOT_TOKEN);
 
-// ---------- Хранилище ----------
-const DATA_FILE = './data.json';
-
-function loadData() {
-  try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  } catch {
-    return { users: {} };
-  }
-}
-
-let data = loadData();
-
-function saveData() {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
-  } catch (e) {
-    console.error('Ошибка сохранения data.json:', e.message);
-  }
-}
-
-function getProfile(id, name, username) {
-  if (!data.users[id]) {
-    data.users[id] = {
-      name,
-      username: username || null,
-      id,
-      gramBalance: 0,
-      galleons: 355,
-      stats: 7,
-      clan: '-',
-      history: []
-    };
-    saveData();
-  }
-  if (!data.users[id].history) {
-    data.users[id].history = [];
-    saveData();
-  }
-  if (username && data.users[id].username !== username) {
-    data.users[id].username = username;
-    saveData();
-  }
-  return data.users[id];
-}
-
-function addHistory(profile, type, peer, amount) {
-  if (!profile.history) profile.history = [];
-  profile.history.unshift({
-    type,
-    peer,
-    amount,
-    date: new Date().toISOString().slice(0, 16).replace('T', ' ')
-  });
-  if (profile.history.length > 50) profile.history.length = 50;
-}
-
-// ---------- Помощники для сообщений ----------
-function escapeHtml(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function displayName(p) {
-  return escapeHtml(p.name || 'Игрок');
-}
-
-function userMention(p) {
-  return `<a href="tg://user?id=${p.id}">${displayName(p)}</a>`;
-}
+// ---------- Капча для бонуса ----------
+const pendingCaptcha = new Map(); // userId -> { code, expiresAt }
 
 // ---------- Клавиатура ----------
 const menu = {
   keyboard: [
-    [{ text: 'Профиль' }, { text: '🔮 Хогвартс' }],
+    [{ text: '👤 Профиль' }, { text: '🔮 Хогвартс' }],
     [{ text: '📋 Команды' }, { text: '🛒 Донат' }],
     [{ text: '🏆 Турниры' }],
     [{ text: '💬 Чаты' }, { text: '🏰 Кланы' }],
@@ -109,7 +46,7 @@ bot.command('start', (ctx) =>
 bot.command('menu', (ctx) => ctx.reply('Меню:', { reply_markup: menu }));
 
 // ---------- Профиль ----------
-bot.hears(/^профиль$/i, (ctx) => sendProfile(ctx));
+bot.hears(/^(?:👤 )?профиль$/i, (ctx) => sendProfile(ctx));
 bot.command('profile', (ctx) => sendProfile(ctx));
 
 function sendProfile(ctx) {
@@ -135,9 +72,91 @@ bot.hears(/^(?:б|баланс)$/i, (ctx) => {
   );
 });
 
+// ---------- Выдача монет админу ----------
+bot.command('giveadmin', (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) {
+    return ctx.reply('❌ У вас нет прав');
+  }
+
+  const parts = ctx.message.text.trim().split(/\s+/);
+  if (parts.length < 2) {
+    return ctx.reply('❌ Укажите положительное число монет после команды, например: /giveadmin 10');
+  }
+  const amount = parseInt(parts[1], 10);
+
+  if (!amount || amount <= 0) {
+    return ctx.reply('❌ Сумма должна быть положительным числом. Пример: /giveadmin 10');
+  }
+
+  const adminProfile = getProfile(ADMIN_ID, ctx.from.first_name, ctx.from.username);
+  adminProfile.gramBalance += amount;
+  saveData();
+
+  ctx.reply(
+    `${userMention(adminProfile)} получил ${amount} GRAM от системы`,
+    { parse_mode: 'HTML' }
+  );
+});
+
+// ---------- Бонус с картинкой-капчей ----------
+bot.hears('🎁 Бонус', async (ctx) => {
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const now = Date.now();
+
+  if (now - p.lastBonusAt < BONUS_COOLDOWN_MS) {
+    return ctx.reply('Бонус пока недоступен. Попробуйте позже.');
+  }
+
+  const code = generateCode();
+  pendingCaptcha.set(ctx.from.id, { code, expiresAt: now + CAPTCHA_TTL_MS });
+
+  const img = generateCaptchaImage(code);
+  await ctx.replyWithPhoto(new InputFile(img, 'captcha.png'), {
+    caption: 'Я не робот\n\nВведите код с картинки\nНа ввод даётся 2 минуты'
+  });
+});
+
+// Проверка введённого кода
+bot.on('message:text', (ctx, next) => {
+  const pending = pendingCaptcha.get(ctx.from.id);
+  if (!pending) return next();
+
+  const text = ctx.message.text.trim().toUpperCase();
+  const now = Date.now();
+
+  if (now > pending.expiresAt) {
+    pendingCaptcha.delete(ctx.from.id);
+    return ctx.reply('Время на ввод кода истекло. Нажмите «🎁 Бонус» ещё раз.');
+  }
+
+  if (text !== pending.code) {
+    return ctx.reply('Неверный код. Нажмите «🎁 Бонус» и попробуйте ещё раз.');
+  }
+
+  pendingCaptcha.delete(ctx.from.id);
+
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const nowMs = Date.now();
+
+  if (nowMs - p.lastBonusAt < BONUS_COOLDOWN_MS) {
+    return ctx.reply('Бонус пока недоступен. Попробуйте позже.');
+  }
+
+  p.gramBalance += BONUS_AMOUNT;
+  p.lastBonusAt = nowMs;
+  saveData();
+
+  ctx.reply(
+    `Вам начислено: <b>${BONUS_AMOUNT} GRAM</b>\n\nСледующий бонус будет доступен через 6:00`,
+    { parse_mode: 'HTML' }
+  );
+});
+
 // ---------- Переводы ----------
-bot.hears(/^п\s+(\d+)$/i, (ctx) => {
+// Перевод в ответ на сообщение: п 10 (и опционально комментарий с новой строки)
+bot.hears(/^п\s+(\d+)(?:\n([\s\S]+))?$/i, (ctx) => {
   const amount = parseInt(ctx.match[1], 10);
+  const comment = ctx.match[2] ? ctx.match[2].trim() : null;
   const replyMsg = ctx.message.reply_to_message;
 
   if (!replyMsg || !replyMsg.from) {
@@ -150,12 +169,14 @@ bot.hears(/^п\s+(\d+)$/i, (ctx) => {
     return ctx.reply('❌ Нельзя переводить монеты самому себе.');
   }
 
-  doTransfer(ctx, replyMsg.from.id, replyMsg.from.first_name, replyMsg.from.username, amount);
+  doTransfer(ctx, replyMsg.from.id, replyMsg.from.first_name, replyMsg.from.username, amount, comment);
 });
 
-bot.hears(/^п\s+(\d+)\s+(\d+)$/i, (ctx) => {
+// Перевод по ID: п 123456789 10 (и опционально комментарий с новой строки)
+bot.hears(/^п\s+(\d+)\s+(\d+)(?:\n([\s\S]+))?$/i, (ctx) => {
   const targetId = ctx.match[1];
   const amount = parseInt(ctx.match[2], 10);
+  const comment = ctx.match[3] ? ctx.match[3].trim() : null;
 
   if (targetId === String(ctx.from.id)) {
     return ctx.reply('❌ Нельзя переводить монеты самому себе.');
@@ -164,10 +185,10 @@ bot.hears(/^п\s+(\d+)\s+(\d+)$/i, (ctx) => {
     return ctx.reply('❌ Игрок с таким ID не найден.');
   }
 
-  doTransfer(ctx, targetId, data.users[targetId].name, data.users[targetId].username, amount);
+  doTransfer(ctx, targetId, data.users[targetId].name, data.users[targetId].username, amount, comment);
 });
 
-function doTransfer(ctx, toId, toName, toUsername, amount) {
+function doTransfer(ctx, toId, toName, toUsername, amount, comment) {
   const sender = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
   const receiver = getProfile(toId, toName, toUsername);
 
@@ -181,15 +202,17 @@ function doTransfer(ctx, toId, toName, toUsername, amount) {
   sender.gramBalance -= amount;
   receiver.gramBalance += amount;
 
-  addHistory(sender, 'перевод к', displayName(receiver), amount);
-  addHistory(receiver, 'перевод от', displayName(sender), amount);
+  addHistory(sender, 'перевод к', displayName(receiver), amount, comment);
+  addHistory(receiver, 'перевод от', displayName(sender), amount, comment);
 
   saveData();
 
-  ctx.reply(
-    `${userMention(sender)} перевел ${amount} GRAM для ${userMention(receiver)}`,
-    { parse_mode: 'HTML' }
-  );
+  let text = `${userMention(sender)} перевел ${amount} GRAM для ${userMention(receiver)}`;
+  if (comment) {
+    text += `\n<blockquote>💬 ${escapeHtml(comment)}</blockquote>`;
+  }
+
+  ctx.reply(text, { parse_mode: 'HTML' });
 }
 
 // ---------- История ----------
@@ -203,9 +226,11 @@ function sendHistory(ctx) {
     return ctx.reply('📭 История пуста.');
   }
 
-  const lines = p.history.slice(0, 10).map((h) =>
-    `${h.date} — ${h.type} ${h.peer}: ${h.amount} GRAM`
-  );
+  const lines = p.history.slice(0, 10).map((h) => {
+    let line = `${h.date} — ${h.type} ${h.peer}: ${h.amount} GRAM`;
+    if (h.comment) line += ` (💬 ${h.comment})`;
+    return line;
+  });
 
   ctx.reply(`📜 Последние операции:\n\n${lines.join('\n')}`);
 }
@@ -217,6 +242,15 @@ const COMMANDS_TEXT = `⚡️ <b>Команды GRAM</b>
 б или баланс — проверка вашего баланса 💰
 п сумма — перевод монет в ответ на сообщение пользователя
 п id сумма — перевод монет через ID пользователя
+Комментарий к переводу — напишите его на следующей строке после команды:
+
+п 10
+Привет
+
+🎁 <b>Бонус</b>
+Кнопка «🎁 Бонус» — раз в 6 часов после проверки «Я не робот» начисляется ${BONUS_AMOUNT} GRAM
+
+/giveadmin N — выдать N монет админу (только для владельца)
 
 👤 <b>Профиль</b>
 /профиль — просмотр вашего профиля
@@ -246,7 +280,7 @@ bot.command('commands', (ctx) => ctx.reply(COMMANDS_TEXT, { parse_mode: 'HTML' }
 // ---------- Заглушки ----------
 const stubs = [
   '🔮 Хогвартс', '🛒 Донат', '🏆 Турниры',
-  '💬 Чаты', '🏰 Кланы', '🎮 Игры', '🎁 Бонус', 'Изменить язык'
+  '💬 Чаты', '🏰 Кланы', '🎮 Игры', 'Изменить язык'
 ];
 
 for (const title of stubs) {
