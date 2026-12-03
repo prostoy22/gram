@@ -8,6 +8,8 @@ const { generateCode, generateCaptchaImage } = require('./captcha');
 
 const bot = new Bot(process.env.BOT_TOKEN);
 
+const CAPTCHA_RETRY_MS = 30 * 1000; // минимальная задержка между запросами новой картинки
+
 // ---------- Капча для бонуса ----------
 const pendingCaptcha = new Map(); // userId -> { code, expiresAt }
 
@@ -23,6 +25,29 @@ const menu = {
   ],
   resize_keyboard: true,
 };
+
+// Кнопки под картинкой-капчей
+const captchaKeyboard = {
+  inline_keyboard: [
+    [
+      { text: '🔄 Новый код', callback_data: 'captcha_new' },
+      { text: '❌ Отменить', callback_data: 'captcha_cancel' }
+    ]
+  ]
+};
+
+// ---------- Отправка капчи ----------
+async function sendCaptcha(ctx, p) {
+  const now = Date.now();
+  const code = generateCode();
+  pendingCaptcha.set(p.id, { code, expiresAt: now + CAPTCHA_TTL_MS });
+
+  const img = generateCaptchaImage(code);
+  await ctx.replyWithPhoto(new InputFile(img, 'captcha.png'), {
+    caption: 'Введите код с картинки:',
+    reply_markup: captchaKeyboard
+  });
+}
 
 // ---------- /start ----------
 bot.command('start', (ctx) =>
@@ -98,6 +123,53 @@ bot.command('giveadmin', (ctx) => {
   );
 });
 
+// ---------- Сброс таймера бонуса (только для владельца) ----------
+// Варианты: /resetbonus (в ответ на сообщение игрока) или /resetbonus 123456789
+bot.command('resetbonus', (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) {
+    return ctx.reply('❌ У вас нет прав');
+  }
+
+  let targetId = null;
+  let targetName = 'Игрок';
+  let targetUsername = null;
+
+  // Вариант 1: команда в ответ на сообщение игрока
+  const replyMsg = ctx.message.reply_to_message;
+  if (replyMsg && replyMsg.from && !replyMsg.from.is_bot) {
+    targetId = replyMsg.from.id;
+    targetName = replyMsg.from.first_name;
+    targetUsername = replyMsg.from.username;
+  }
+
+  // Вариант 2: ID в аргументе команды
+  const parts = ctx.message.text.trim().split(/\s+/);
+  if (!targetId && parts.length >= 2) {
+    targetId = parts[1];
+    if (!data.users[targetId]) {
+      return ctx.reply('❌ Игрок с таким ID не найден.');
+    }
+    targetName = data.users[targetId].name;
+    targetUsername = data.users[targetId].username;
+  }
+
+  if (!targetId) {
+    return ctx.reply('❌ Ответьте командой на сообщение игрока или укажите его ID: /resetbonus 123456789');
+  }
+
+  const profile = getProfile(targetId, targetName, targetUsername);
+  profile.lastBonusAt = 0;
+  profile.lastCaptchaAt = 0;
+  pendingCaptcha.delete(targetId);
+  saveData();
+
+  ctx.reply(
+    `✅ Таймер бонуса сброшен для ${userMention(profile)}`,
+    { parse_mode: 'HTML' }
+  );
+});
+
+
 // ---------- Бонус с картинкой-капчей ----------
 bot.hears('🎁 Бонус', async (ctx) => {
   const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
@@ -107,13 +179,49 @@ bot.hears('🎁 Бонус', async (ctx) => {
     return ctx.reply('Бонус пока недоступен. Попробуйте позже.');
   }
 
-  const code = generateCode();
-  pendingCaptcha.set(ctx.from.id, { code, expiresAt: now + CAPTCHA_TTL_MS });
+  // Если код уже отправлен и ещё не истёк — новую картинку не генерируем
+  const existing = pendingCaptcha.get(ctx.from.id);
+  if (existing && now < existing.expiresAt) {
+    return ctx.reply('Введите код с картинки, который уже отправлен.');
+  }
 
-  const img = generateCaptchaImage(code);
-  await ctx.replyWithPhoto(new InputFile(img, 'captcha.png'), {
-    caption: 'Я не робот\n\nВведите код с картинки\nНа ввод даётся 2 минуты'
-  });
+  // Защита от частых запросов: новая картинка не чаще, чем раз в 30 секунд
+  if (now - (p.lastCaptchaAt || 0) < CAPTCHA_RETRY_MS) {
+    return ctx.reply('Слишком часто. Подождите немного и попробуйте снова.');
+  }
+  p.lastCaptchaAt = now;
+  saveData();
+
+  await sendCaptcha(ctx, p);
+});
+
+// ---------- Кнопка «Новый код» ----------
+bot.callbackQuery('captcha_new', async (ctx) => {
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const now = Date.now();
+
+  if (now - p.lastBonusAt < BONUS_COOLDOWN_MS) {
+    await ctx.answerCallbackQuery({ text: 'Бонус пока недоступен' });
+    try { await ctx.deleteMessage(); } catch {}
+    return;
+  }
+
+  if (now - (p.lastCaptchaAt || 0) < CAPTCHA_RETRY_MS) {
+    return ctx.answerCallbackQuery({ text: 'Слишком часто. Подождите немного' });
+  }
+  p.lastCaptchaAt = now;
+  saveData();
+
+  await ctx.answerCallbackQuery('Новый код сгенерирован');
+  try { await ctx.deleteMessage(); } catch {}
+  await sendCaptcha(ctx, p);
+});
+
+// ---------- Кнопка «Отменить» ----------
+bot.callbackQuery('captcha_cancel', async (ctx) => {
+  pendingCaptcha.delete(ctx.from.id);
+  await ctx.answerCallbackQuery('Отменено');
+  try { await ctx.deleteMessage(); } catch {}
 });
 
 // Проверка введённого кода

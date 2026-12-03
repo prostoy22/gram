@@ -27,8 +27,8 @@ function getProfile(id, name, username) {
       username: username || null,
       id,
       gramBalance: 0,
-      galleons: 355,
-      stats: 7,
+      galleons: 0,
+      stats: 0,
       clan: '-',
       lastBonusAt: 0,
       history: []
