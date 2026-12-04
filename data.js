@@ -30,6 +30,7 @@ function getProfile(id, name, username) {
       galleons: 0,
       stats: 0,
       clan: '-',
+      lang: 'ru',
       lastBonusAt: 0,
       history: []
     };
@@ -41,6 +42,14 @@ function getProfile(id, name, username) {
   }
   if (data.users[id].lastBonusAt === undefined) {
     data.users[id].lastBonusAt = 0;
+    saveData();
+  }
+  if (data.users[id].lastCaptchaAt === undefined) {
+    data.users[id].lastCaptchaAt = 0;
+    saveData();
+  }
+  if (!data.users[id].lang) {
+    data.users[id].lang = 'ru';
     saveData();
   }
   if (username && data.users[id].username !== username) {
