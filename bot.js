@@ -5,6 +5,7 @@ const { BONUS_AMOUNT, BONUS_COOLDOWN_MS, CAPTCHA_TTL_MS, ADMIN_ID } = require('.
 const { data, saveData, getProfile, addHistory } = require('./data');
 const { escapeHtml, displayName, userMention } = require('./helpers');
 const { generateCode, generateCaptchaImage } = require('./captcha');
+const { GAMES_TEXTS } = require('./games');
 
 const bot = new Bot(process.env.BOT_TOKEN);
 
@@ -695,7 +696,7 @@ bot.command('commands', (ctx) => {
 });
 
 // ---------- Заглушки ----------
-const stubKeys = ['hogwarts', 'donate', 'tournaments', 'clans', 'games'];
+const stubKeys = ['hogwarts', 'donate', 'tournaments', 'clans'];
 
 for (const key of stubKeys) {
   bot.hears(hearsAny(L[key]), (ctx) => {
@@ -704,6 +705,12 @@ for (const key of stubKeys) {
     ctx.reply(T.underDevelopment[p.lang](name));
   });
 }
+
+// ---------- Игры ----------
+bot.hears(hearsAny(L.games), (ctx) => {
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  ctx.reply(GAMES_TEXTS[p.lang]);
+});
 
 // ---------- Обработка ошибок ----------
 bot.catch((err) => {
