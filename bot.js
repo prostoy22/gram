@@ -358,15 +358,19 @@ Treasury feature
 // ---------- /start ----------
 bot.command('start', (ctx) => {
   const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const isPrivate = ctx.chat.type === 'private';
+
   ctx.reply(WELCOME_TEXTS[p.lang], {
     parse_mode: 'HTML',
-    reply_markup: menuFor(p.lang)
+    reply_markup: isPrivate ? menuFor(p.lang) : undefined
   });
 });
 
 bot.command('menu', (ctx) => {
   const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
-  ctx.reply('GRAM', { reply_markup: menuFor(p.lang) });
+  const isPrivate = ctx.chat.type === 'private';
+
+  ctx.reply('GRAM', { reply_markup: isPrivate ? menuFor(p.lang) : undefined });
 });
 
 // ---------- Профиль ----------

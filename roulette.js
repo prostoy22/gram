@@ -307,14 +307,17 @@ function installRoulette(bot, deps) {
     const res = doRepeat(p, round);
 
     if (res.err) return ctx.answerCallbackQuery({ text: res.err });
+    await ctx.answerCallbackQuery();
 
     for (const m of res.msgs) {
-      await bot.api.sendMessage(chatId, m, { parse_mode: 'HTML' });
+      await bot.api.sendMessage(chatId, m, {
+        parse_mode: 'HTML',
+        reply_parameters: {
+          message_id: ctx.callbackQuery.message.message_id,
+          allow_sending_without_reply: true
+        }
+      });
     }
-    await ctx.editMessageText(betsListText(p, round), {
-      parse_mode: 'HTML',
-      reply_markup: betsKeyboard(p.lang)
-    });
   });
 
   bot.callbackQuery('r_double', async (ctx) => {
@@ -324,14 +327,17 @@ function installRoulette(bot, deps) {
     const res = doDouble(p, round);
 
     if (res.err) return ctx.answerCallbackQuery({ text: res.err });
+    await ctx.answerCallbackQuery();
 
     for (const m of res.msgs) {
-      await bot.api.sendMessage(chatId, m, { parse_mode: 'HTML' });
+      await bot.api.sendMessage(chatId, m, {
+        parse_mode: 'HTML',
+        reply_parameters: {
+          message_id: ctx.callbackQuery.message.message_id,
+          allow_sending_without_reply: true
+        }
+      });
     }
-    await ctx.editMessageText(betsListText(p, round), {
-      parse_mode: 'HTML',
-      reply_markup: betsKeyboard(p.lang)
-    });
   });
 
   // ---------- Крутить (и «го») ----------
@@ -376,19 +382,24 @@ function installRoulette(bot, deps) {
     if (winLines.length) text += '\n\n' + winLines.join('\n');
 
     // Гифка на 3 секунды, потом результат
+    const chatId = ctx.chat.id;
     if (SPIN_GIF_FILE_ID && !SPIN_GIF_FILE_ID.startsWith('СЮДА')) {
       try {
-        const gif = await ctx.replyWithAnimation(SPIN_GIF_FILE_ID);
+        const gif = await bot.api.sendAnimation(chatId, SPIN_GIF_FILE_ID);
         setTimeout(async () => {
           try {
-            await bot.api.deleteMessage(ctx.chat.id, gif.message_id);
+            await bot.api.deleteMessage(chatId, gif.message_id);
           } catch (e) {
             console.log('Не удалось удалить гифку:', e.description || e.message);
           }
-          await ctx.reply(text, {
-            parse_mode: 'HTML',
-            reply_markup: betsKeyboard(p.lang)
-          });
+          try {
+            await bot.api.sendMessage(chatId, text, {
+              parse_mode: 'HTML',
+              reply_markup: betsKeyboard(p.lang)
+            });
+          } catch (e) {
+            console.log('Не удалось отправить результат:', e.description || e.message);
+          }
         }, 3000);
       } catch (e) {
         console.log('Не удалось отправить гифку:', e.description || e.message);
