@@ -1,0 +1,409 @@
+// ============================================================
+// roulette.js — эмулятор рулетки 🎰
+// Ставки списываются сразу, при спине возвращается выигрыш.
+// «го» — сокращение для «крутить».
+// ============================================================
+
+const MIN_BET = 1;
+const MAX_BET = 5000;
+const MAX_ROUND_TOTAL = 10000;
+
+const SPIN_GIF_FILE_ID = 'CgACAgQAAyEFAAMBUEaljgACAR1rF7NfEQvs5KsxmzbDnq3nkpVPVwAC2gMAAg6jRFGRSpebHF3rrT0E';
+
+const RED_NUMBERS = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
+
+function numberColor(n) {
+  if (n === 0) return 'green';
+  return RED_NUMBERS.has(n) ? 'red' : 'black';
+}
+
+const COLOR_EMOJI = { red: '🔴', black: '⚫', green: '🟢' };
+
+const RT = {
+  badAmount: {
+    ru: `❌ Ставка должна быть числом от ${MIN_BET} до ${MAX_BET}.`,
+    uk: `❌ Ставка має бути числом від ${MIN_BET} до ${MAX_BET}.`,
+    en: `❌ The bet must be between ${MIN_BET} and ${MAX_BET}.`
+  },
+  fullCover: {
+    ru: '❌ Нельзя покрыть все 37 чисел сразу.',
+    uk: '❌ Не можна покривати всі 37 чисел одразу.',
+    en: '❌ You cannot cover all 37 numbers at once.'
+  },
+  notEnough: {
+    ru: (b) => `❌ Недостаточно средств. Ваш баланс: ${b} GRAM`,
+    uk: (b) => `❌ Недостатньо коштів. Ваш баланс: ${b} GRAM`,
+    en: (b) => `❌ Not enough funds. Your balance: ${b} GRAM`
+  },
+  betTaken: {
+    ru: (name, label, amount) => `Ставка принята: ${name} ${amount} GRAM на ${label}`,
+    uk: (name, label, amount) => `Ставку прийнято: ${name} ${amount} GRAM на ${label}`,
+    en: (name, label, amount) => `Bet accepted: ${name} ${amount} GRAM on ${label}`
+  },
+  betsEmpty: {
+    ru: 'Невозможно начать игру без ставок.',
+    uk: 'Неможливо почати гру без ставок.',
+    en: 'Cannot start the game without bets.'
+  },
+  betsHeader: {
+    ru: 'Ваши ставки в этом раунде:',
+    uk: 'Ваші ставки в цьому раунді:',
+    en: 'Your bets in this round:'
+  },
+  betLine: {
+    ru: (name, amount, label) => `${name} ${amount} GRAM на ${label}`,
+    uk: (name, amount, label) => `${name} ${amount} GRAM на ${label}`,
+    en: (name, amount, label) => `${name} ${amount} GRAM on ${label}`
+  },
+  canceled: {
+    ru: (r) => `Ставки отменены, возвращено ${r} GRAM.`,
+    uk: (r) => `Ставки скасовано, повернено ${r} GRAM.`,
+    en: (r) => `Bets canceled, refunded ${r} GRAM.`
+  },
+  doubleNo: {
+    ru: '❌ Нечего удваивать — сначала сделайте ставку.',
+    uk: '❌ Немає чого подвоювати — спочатку зробіть ставку.',
+    en: '❌ Nothing to double — place a bet first.'
+  },
+  totalMax: {
+    ru: `❌ Суммарные ставки за раунд не могут превышать ${MAX_ROUND_TOTAL} GRAM.`,
+    uk: `❌ Сумарні ставки за раунд не можуть перевищувати ${MAX_ROUND_TOTAL} GRAM.`,
+    en: `❌ Total bets per round cannot exceed ${MAX_ROUND_TOTAL} GRAM.`
+  },
+  repeatNo: {
+    ru: '❌ Нет предыдущей ставки.',
+    uk: '❌ Немає попередньої ставки.',
+    en: '❌ No previous bet.'
+  },
+  noBets: {
+    ru: 'Невозможно начать игру без ставок.',
+    uk: 'Неможливо почати гру без ставок.',
+    en: 'Cannot start the game without bets.'
+  },
+  resultHeader: {
+    ru: (n, e) => `Рулетка: ${n}${e}`,
+    uk: (n, e) => `Рулетка: ${n}${e}`,
+    en: (n, e) => `Roulette: ${n}${e}`
+  },
+  winLine: {
+    ru: (name, amount, label, win) => `${name} ставка ${amount} GRAM выиграл ${win} на ${label}`,
+    uk: (name, amount, label, win) => `${name} ставка ${amount} GRAM виграв ${win} на ${label}`,
+    en: (name, amount, label, win) => `${name} bet ${amount} GRAM won ${win} on ${label}`
+  },
+  netWin: {
+    ru: (n) => `Выигрыш: +${n} GRAM`,
+    uk: (n) => `Виграш: +${n} GRAM`,
+    en: (n) => `Winnings: +${n} GRAM`
+  },
+  netLose: {
+    ru: (n) => `Потеря: -${n} GRAM`,
+    uk: (n) => `Втрата: -${n} GRAM`,
+    en: (n) => `Loss: -${n} GRAM`
+  },
+  netZero: {
+    ru: 'Итог: 0 GRAM',
+    uk: 'Підсумок: 0 GRAM',
+    en: 'Result: 0 GRAM'
+  },
+  balanceLine: {
+    ru: (b) => `Баланс: ${b} GRAM`,
+    uk: (b) => `Баланс: ${b} GRAM`,
+    en: (b) => `Balance: ${b} GRAM`
+  },
+  btnRepeat:  { ru: 'Повторить', uk: 'Повторити', en: 'Repeat' },
+  btnDouble:  { ru: 'Удвоить',   uk: 'Подвоїти',  en: 'Double' },
+  done: {
+    ru: (t) => `Готово. В раунде: ${t} GRAM`,
+    uk: (t) => `Готово. У раунді: ${t} GRAM`,
+    en: (t) => `Done. In round: ${t} GRAM`
+  }
+};
+
+function installRoulette(bot, deps) {
+  const { saveData, getProfile, addHistory, userMention } = deps;
+
+  // Активные раунды: `${chatId}:${userId}` -> { bets: [], last: [] }
+  const rounds = new Map();
+
+  function prof(ctx) {
+    return getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  }
+
+  function roundKey(chatId, userId) {
+    return `${chatId}:${userId}`;
+  }
+
+  function getRound(chatId, userId) {
+    const key = roundKey(chatId, userId);
+    if (!rounds.has(key)) rounds.set(key, { bets: [], last: [] });
+    return rounds.get(key);
+  }
+
+  function totalOf(round) {
+    return round.bets.reduce((s, b) => s + b.amount, 0);
+  }
+
+  function betsKeyboard(lang) {
+    return {
+      inline_keyboard: [[
+        { text: RT.btnRepeat[lang], callback_data: 'r_repeat' },
+        { text: RT.btnDouble[lang], callback_data: 'r_double' }
+      ]]
+    };
+  }
+
+  function betsListText(p, round) {
+    const lines = round.bets.map((b) =>
+      RT.betLine[p.lang](userMention(p), b.amount, b.disp)
+    );
+    return `${RT.betsHeader[p.lang]}\n${lines.join('\n')}`;
+  }
+
+  // Разбор ставки: "10 красное", "10 к", "5 ч", "100 17", "50 5-10", "20 odd", "20 even"
+  function parseBet(text) {
+    const m = text.trim().match(/^(\d+)\s+(\S+)$/i);
+    if (!m) return null;
+
+    const amount = parseInt(m[1], 10);
+    const w = m[2].toLowerCase();
+
+    if (['к', 'красное', 'красн', 'red', 'червоне', 'черв'].includes(w)) {
+      return { amount, disp: 'RED', k: 18, covers: (n) => numberColor(n) === 'red' };
+    }
+    if (['ч', 'черное', 'черн', 'чёрное', 'black', 'чорне', 'чорн'].includes(w)) {
+      return { amount, disp: 'BLACK', k: 18, covers: (n) => numberColor(n) === 'black' };
+    }
+    if (['н', 'odd', 'нечет', 'нечёт', 'непарні', 'непарне'].includes(w)) {
+      return { amount, disp: 'ODD', k: 18, covers: (n) => n !== 0 && n % 2 === 1 };
+    }
+    if (['чт', 'чет', 'чёт', 'even', 'четное', 'чётное', 'парні', 'парне'].includes(w)) {
+      return { amount, disp: 'EVEN', k: 18, covers: (n) => n !== 0 && n % 2 === 0 };
+    }
+
+    const rng = w.match(/^(\d+)-(\d+)$/);
+    if (rng) {
+      let a = parseInt(rng[1], 10);
+      let b = parseInt(rng[2], 10);
+      if (a > b) [a, b] = [b, a];
+      if (a < 0 || b > 36) return null;
+      return { amount, disp: `${a}-${b}`, k: b - a + 1, covers: (n) => n >= a && n <= b };
+    }
+
+    if (/^\d+$/.test(w)) {
+      const num = parseInt(w, 10);
+      if (num > 36) return null;
+      return { amount, disp: String(num), k: 1, covers: (n) => n === num };
+    }
+
+    return null;
+  }
+
+  // ---------- Приём ставок (сразу списываем монеты) ----------
+  bot.hears(/^\d+\s+\S+$/i, (ctx, next) => {
+    const bet = parseBet(ctx.message.text);
+    if (!bet) return next(); // это не ставка — передаём дальше
+
+    const p = prof(ctx);
+
+    if (bet.k >= 37) return ctx.reply(RT.fullCover[p.lang]);
+    if (bet.amount < MIN_BET || bet.amount > MAX_BET) {
+      return ctx.reply(RT.badAmount[p.lang]);
+    }
+    if (p.gramBalance < bet.amount) {
+      return ctx.reply(RT.notEnough[p.lang](p.gramBalance));
+    }
+
+    p.gramBalance -= bet.amount; // списываем сразу
+    saveData();
+
+    const round = getRound(ctx.chat.id, ctx.from.id);
+    round.bets.push(bet);
+
+    ctx.reply(RT.betTaken[p.lang](userMention(p), bet.disp, bet.amount), {
+      reply_to_message_id: ctx.message.message_id,
+      parse_mode: 'HTML'
+    });
+  });
+
+  // ---------- Ставки (список) ----------
+  bot.hears(/^(?:ставки|bets)$/i, (ctx) => {
+    const p = prof(ctx);
+    const round = getRound(ctx.chat.id, ctx.from.id);
+    if (!round.bets.length) return ctx.reply(RT.betsEmpty[p.lang]);
+
+    ctx.reply(betsListText(p, round), {
+      parse_mode: 'HTML',
+      reply_markup: betsKeyboard(p.lang)
+    });
+  });
+
+  // ---------- Отменить (с возвратом денег) ----------
+  bot.hears(/^(?:отменить|скасувати|cancel)$/i, (ctx) => {
+    const p = prof(ctx);
+    const round = getRound(ctx.chat.id, ctx.from.id);
+    const refund = totalOf(round);
+    if (refund > 0) p.gramBalance += refund;
+    round.bets = [];
+    saveData();
+    ctx.reply(RT.canceled[p.lang](refund));
+  });
+
+  // ---------- Удвоить ----------
+  function doDouble(p, round) {
+    const total = totalOf(round);
+    if (!round.bets.length) return { err: RT.doubleNo[p.lang] };
+    if (total * 2 > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
+    if (p.gramBalance < total) return { err: RT.notEnough[p.lang](p.gramBalance) };
+
+    p.gramBalance -= total;
+    round.bets.forEach((b) => { b.amount *= 2; });
+    saveData();
+
+    return { msgs: round.bets.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+  }
+
+  // ---------- Повторить ----------
+  function doRepeat(p, round) {
+    if (!round.last.length) return { err: RT.repeatNo[p.lang] };
+
+    const snapshot = round.last.map((b) => ({ ...b }));
+    const cost = snapshot.reduce((s, b) => s + b.amount, 0);
+
+    if (totalOf(round) + cost > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
+    if (p.gramBalance < cost) return { err: RT.notEnough[p.lang](p.gramBalance) };
+
+    p.gramBalance -= cost;
+    snapshot.forEach((b) => round.bets.push(b));
+    saveData();
+
+    return { msgs: snapshot.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+  }
+
+  bot.hears(/^\s*(?:удвоить|подвоїти|double)\s*$/i, async (ctx) => {
+    const p = prof(ctx);
+    const round = getRound(ctx.chat.id, ctx.from.id);
+    const res = doDouble(p, round);
+    if (res.err) return ctx.reply(res.err);
+    for (const m of res.msgs) {
+      await ctx.reply(m, { parse_mode: 'HTML' });
+    }
+  });
+
+  bot.hears(/^\s*(?:повторить|повторити|repeat)\s*$/i, async (ctx) => {
+    const p = prof(ctx);
+    const round = getRound(ctx.chat.id, ctx.from.id);
+    const res = doRepeat(p, round);
+    if (res.err) return ctx.reply(res.err);
+    for (const m of res.msgs) {
+      await ctx.reply(m, { parse_mode: 'HTML' });
+    }
+  });
+
+  // ---------- Кнопки Повторить / Удвоить ----------
+  bot.callbackQuery('r_repeat', async (ctx) => {
+    const p = prof(ctx);
+    const chatId = ctx.callbackQuery.message.chat.id;
+    const round = getRound(chatId, ctx.from.id);
+    const res = doRepeat(p, round);
+
+    if (res.err) return ctx.answerCallbackQuery({ text: res.err });
+
+    for (const m of res.msgs) {
+      await bot.api.sendMessage(chatId, m, { parse_mode: 'HTML' });
+    }
+    await ctx.editMessageText(betsListText(p, round), {
+      parse_mode: 'HTML',
+      reply_markup: betsKeyboard(p.lang)
+    });
+  });
+
+  bot.callbackQuery('r_double', async (ctx) => {
+    const p = prof(ctx);
+    const chatId = ctx.callbackQuery.message.chat.id;
+    const round = getRound(chatId, ctx.from.id);
+    const res = doDouble(p, round);
+
+    if (res.err) return ctx.answerCallbackQuery({ text: res.err });
+
+    for (const m of res.msgs) {
+      await bot.api.sendMessage(chatId, m, { parse_mode: 'HTML' });
+    }
+    await ctx.editMessageText(betsListText(p, round), {
+      parse_mode: 'HTML',
+      reply_markup: betsKeyboard(p.lang)
+    });
+  });
+
+  // ---------- Крутить (и «го») ----------
+  bot.hears(/^\s*(?:крутить|крутити|spin|го|go)\s*$/i, async (ctx) => {
+    const p = prof(ctx);
+    const round = getRound(ctx.chat.id, ctx.from.id);
+    if (!round.bets.length) return ctx.reply(RT.noBets[p.lang]);
+
+    const total = totalOf(round);
+
+    // Розыгрыш: 0..36
+    const n = Math.floor(Math.random() * 37);
+    const color = numberColor(n);
+    const emoji = COLOR_EMOJI[color];
+
+    // Выплаты (ставки уже списаны при приёме)
+    let returned = 0;
+    const betLines = [];
+    const winLines = [];
+
+    for (const b of round.bets) {
+      betLines.push(RT.betLine[p.lang](userMention(p), b.amount, b.disp));
+      if (b.covers(n)) {
+        const win = Math.round(b.amount * (36 / b.k));
+        returned += win;
+        winLines.push(RT.winLine[p.lang](userMention(p), b.amount, b.disp, win));
+      }
+    }
+
+    p.gramBalance += returned;
+
+    // Запоминаем ставки для «Повторить», очищаем раунд
+    round.last = round.bets.map((b) => ({ ...b }));
+    round.bets = [];
+
+    const net = returned - total;
+    addHistory(p, 'рулетка', '🎰 Рулетка', Math.abs(net));
+    saveData();
+
+    let text = RT.resultHeader[p.lang](n, emoji) + '\n';
+    text += betLines.join('\n');
+    if (winLines.length) text += '\n\n' + winLines.join('\n');
+
+    // Гифка на 3 секунды, потом результат
+    if (SPIN_GIF_FILE_ID && !SPIN_GIF_FILE_ID.startsWith('СЮДА')) {
+      try {
+        const gif = await ctx.replyWithAnimation(SPIN_GIF_FILE_ID);
+        setTimeout(async () => {
+          try {
+            await bot.api.deleteMessage(ctx.chat.id, gif.message_id);
+          } catch (e) {
+            console.log('Не удалось удалить гифку:', e.description || e.message);
+          }
+          await ctx.reply(text, {
+            parse_mode: 'HTML',
+            reply_markup: betsKeyboard(p.lang)
+          });
+        }, 3000);
+      } catch (e) {
+        console.log('Не удалось отправить гифку:', e.description || e.message);
+        ctx.reply(text, {
+          parse_mode: 'HTML',
+          reply_markup: betsKeyboard(p.lang)
+        });
+      }
+    } else {
+      ctx.reply(text, {
+        parse_mode: 'HTML',
+        reply_markup: betsKeyboard(p.lang)
+      });
+    }
+  });
+}
+
+module.exports = { installRoulette };

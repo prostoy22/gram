@@ -6,6 +6,7 @@ const { data, saveData, getProfile, addHistory } = require('./data');
 const { escapeHtml, displayName, userMention } = require('./helpers');
 const { generateCode, generateCaptchaImage } = require('./captcha');
 const { GAMES_TEXTS } = require('./games');
+const { installRoulette } = require('./roulette');
 
 const bot = new Bot(process.env.BOT_TOKEN);
 
@@ -715,6 +716,24 @@ bot.hears(hearsAny(L.games), (ctx) => {
 // ---------- Обработка ошибок ----------
 bot.catch((err) => {
   console.error('Ошибка бота:', err.message);
+});
+
+// ---------- Рулетка ----------
+installRoulette(bot, { saveData, getProfile, addHistory, userMention, escapeHtml });
+
+// ---------- Временный перехватчик file_id (потом удалить) ----------
+let fileidMode = false;
+
+bot.command('fileid', (ctx) => {
+  fileidMode = true;
+  ctx.reply('Режим перехвата включён. Перешли мне гифку — верну file_id.');
+});
+
+bot.on(['message:animation', 'message:document', 'message:video'], (ctx) => {
+  if (!fileidMode) return; // вне режима — игнорируем медиа
+  const m = ctx.message.animation || ctx.message.document || ctx.message.video;
+  ctx.reply('FILE_ID: ' + m.file_id);
+  fileidMode = false; // выключаемся после первой гифки
 });
 
 bot.start();
