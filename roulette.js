@@ -5,8 +5,10 @@
 // ============================================================
 
 const MIN_BET = 1;
-const MAX_BET = 5000;
+const MAX_BET = 1000000000;
 const MAX_ROUND_TOTAL = 10000;
+
+const SPIN_COOLDOWN_SEC = 8; // задержка между спинами, секунд
 
 const SPIN_GIF_FILE_ID = 'CgACAgQAAyEFAAMBUEaljgACAR1rF7NfEQvs5KsxmzbDnq3nkpVPVwAC2gMAAg6jRFGRSpebHF3rrT0E';
 
@@ -105,6 +107,11 @@ const RT = {
     uk: 'Підсумок: 0 GRAM',
     en: 'Result: 0 GRAM'
   },
+  cooldown: {
+    ru: (s) => `❌ Подождите ${s} сек. перед следующим спином.`,
+    uk: (s) => `❌ Зачекайте ${s} сек. перед наступним спіном.`,
+    en: (s) => `❌ Wait ${s}s before the next spin.`
+  },
   balanceLine: {
     ru: (b) => `Баланс: ${b} GRAM`,
     uk: (b) => `Баланс: ${b} GRAM`,
@@ -124,6 +131,7 @@ function installRoulette(bot, deps) {
 
   // Активные раунды: `${chatId}:${userId}` -> { bets: [], last: [] }
   const rounds = new Map();
+  const lastSpins = new Map(); // chatId -> время последнего спина (мс)
 
   function prof(ctx) {
     return getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
@@ -250,8 +258,24 @@ function installRoulette(bot, deps) {
 
   // ---------- Удвоить ----------
   function doDouble(p, round) {
+    // Ставок в раунде нет (только что был спин) — удваиваем прошлую ставку
+    if (!round.bets.length) {
+      if (!round.last.length) return { err: RT.doubleNo[p.lang] };
+
+      const cost = round.last.reduce((s, b) => s + b.amount, 0);
+      if (cost > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
+      if (p.gramBalance < cost) return { err: RT.notEnough[p.lang](p.gramBalance) };
+
+      p.gramBalance -= cost;
+      const added = round.last.map((b) => ({ ...b, amount: b.amount * 2 }));
+      added.forEach((b) => round.bets.push(b));
+      saveData();
+
+      return { msgs: added.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+    }
+
+    // Ставки есть — прежнее поведение: удваиваем их
     const total = totalOf(round);
-    if (!round.bets.length) return { err: RT.doubleNo[p.lang] };
     if (total * 2 > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
     if (p.gramBalance < total) return { err: RT.notEnough[p.lang](p.gramBalance) };
 
@@ -345,6 +369,17 @@ function installRoulette(bot, deps) {
     const p = prof(ctx);
     const round = getRound(ctx.chat.id, ctx.from.id);
     if (!round.bets.length) return ctx.reply(RT.noBets[p.lang]);
+
+    // Кулдаун на спин — общий для всего чата
+    const now = Date.now();
+    const last = lastSpins.get(ctx.chat.id) || 0;
+    const left = Math.ceil((last + SPIN_COOLDOWN_SEC * 1000 - now) / 1000);
+    if (left > 0) {
+      return ctx.reply(RT.cooldown[p.lang](left), {
+        reply_to_message_id: ctx.message.message_id
+      });
+    }
+    lastSpins.set(ctx.chat.id, now);
 
     const total = totalOf(round);
 
