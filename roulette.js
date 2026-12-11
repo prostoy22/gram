@@ -5,8 +5,8 @@
 // ============================================================
 
 const MIN_BET = 1;
-const MAX_BET = 1000000000;
-const MAX_ROUND_TOTAL = 10000;
+const MAX_BET = 2147483648;
+const MAX_ROUND_TOTAL = 2147483648;
 
 const SPIN_COOLDOWN_SEC = 8; // задержка между спинами, секунд
 
@@ -58,9 +58,9 @@ const RT = {
     en: (name, amount, label) => `${name} ${amount} GRAM on ${label}`
   },
   canceled: {
-    ru: (r) => `Ставки отменены, возвращено ${r} GRAM.`,
-    uk: (r) => `Ставки скасовано, повернено ${r} GRAM.`,
-    en: (r) => `Bets canceled, refunded ${r} GRAM.`
+    ru: (name) => `Ставки отменены ${name}`,
+    uk: (name) => `Ставки скасовано ${name}`,
+    en: (name) => `Bets canceled ${name}`
   },
   doubleNo: {
     ru: '❌ Нечего удваивать — сначала сделайте ставку.',
@@ -246,14 +246,17 @@ function installRoulette(bot, deps) {
   });
 
   // ---------- Отменить (с возвратом денег) ----------
-  bot.hears(/^(?:отменить|скасувати|cancel)$/i, (ctx) => {
+  bot.hears(/^\s*(?:отмена|отменить|отм|cancel|скасувати|скас)\s*$/i, (ctx) => {
     const p = prof(ctx);
     const round = getRound(ctx.chat.id, ctx.from.id);
     const refund = totalOf(round);
     if (refund > 0) p.gramBalance += refund;
     round.bets = [];
     saveData();
-    ctx.reply(RT.canceled[p.lang](refund));
+    ctx.reply(RT.canceled[p.lang](userMention(p)), {
+      reply_to_message_id: ctx.message.message_id,
+      parse_mode: 'HTML'
+    });
   });
 
   // ---------- Удвоить ----------
