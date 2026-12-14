@@ -22,6 +22,13 @@ function numberColor(n) {
 const COLOR_EMOJI = { red: '🔴', black: '⚫', green: '🟢' };
 
 const RT = {
+  historyPick: {
+    ru: 'Выберите историю, которую хотите просмотреть',
+    uk: 'Виберіть історію, яку хочете переглянути',
+    en: 'Choose the history you want to view'
+  },
+  btnTransfers: { ru: '💸Переводы', uk: '💸Перекази', en: '💸Transfers' },
+  btnDuels:     { ru: '⚔️Дуэли',   uk: '⚔️Дуелі',    en: '⚔️Duels' },
   badAmount: {
     ru: `❌ Ставка должна быть числом от ${MIN_BET} до ${MAX_BET}.`,
     uk: `❌ Ставка має бути числом від ${MIN_BET} до ${MAX_BET}.`,
@@ -261,32 +268,32 @@ function installRoulette(bot, deps) {
 
   // ---------- Удвоить ----------
   function doDouble(p, round) {
-    // Ставок в раунде нет (только что был спин) — удваиваем прошлую ставку
+    // Ставок в раунде нет (после спина) — удваиваем прошлую ставку
     if (!round.bets.length) {
       if (!round.last.length) return { err: RT.doubleNo[p.lang] };
 
       const cost = round.last.reduce((s, b) => s + b.amount, 0);
-      if (cost > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
+      if (cost * 2 > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
       if (p.gramBalance < cost) return { err: RT.notEnough[p.lang](p.gramBalance) };
 
       p.gramBalance -= cost;
-      const added = round.last.map((b) => ({ ...b, amount: b.amount * 2 }));
-      added.forEach((b) => round.bets.push(b));
+      round.last.forEach((b) => round.bets.push({ ...b }));
       saveData();
 
-      return { msgs: added.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+      return { msgs: round.last.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
     }
 
-    // Ставки есть — прежнее поведение: удваиваем их
+    // Ставки есть — добавляем второй такой же набор
     const total = totalOf(round);
     if (total * 2 > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
     if (p.gramBalance < total) return { err: RT.notEnough[p.lang](p.gramBalance) };
 
     p.gramBalance -= total;
-    round.bets.forEach((b) => { b.amount *= 2; });
+    const added = round.bets.map((b) => ({ ...b }));
+    added.forEach((b) => round.bets.push(b));
     saveData();
 
-    return { msgs: round.bets.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+    return { msgs: added.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
   }
 
   // ---------- Повторить ----------
@@ -367,6 +374,60 @@ function installRoulette(bot, deps) {
     }
   });
 
+  // ---------- Лог ----------
+  bot.hears(/^\s*(?:лог|log)\s*$/i, (ctx) => {
+    const p = prof(ctx);
+    if (!Array.isArray(p.spinLog) || !p.spinLog.length) {
+      return ctx.reply('Пусто', {
+        reply_to_message_id: ctx.message.message_id
+      });
+    }
+    ctx.reply(p.spinLog.join('\n'), {
+      reply_to_message_id: ctx.message.message_id
+    });
+  });
+
+  // ---------- /история ----------
+  bot.hears(/^\/история$/i, (ctx) => {
+    const p = prof(ctx);
+    ctx.reply(RT.historyPick[p.lang], {
+      reply_markup: {
+        inline_keyboard: [[
+          { text: RT.btnTransfers[p.lang], callback_data: 'h_transfers' },
+          { text: RT.btnDuels[p.lang], callback_data: 'h_duels' }
+        ]]
+      }
+    });
+  });
+
+  function fmtDate(iso) {
+    const [d, t] = iso.split(' ');
+    const [y, m, day] = d.split('-');
+    return `${day}.${m}.${y} ${t}`;
+  }
+
+  // ---------- История: переводы ----------
+  bot.callbackQuery('h_transfers', async (ctx) => {
+    const p = prof(ctx);
+    const list = (p.history || []).filter((h) => h.type.startsWith('перевод'));
+
+    if (!list.length) return ctx.answerCallbackQuery();
+
+    const text = list.map((h) => {
+      const who = h.peer || '.';
+      const out = h.type.endsWith('к'); // «перевод к» = отправил
+      return out
+        ? `[${fmtDate(h.date)}] ➖ ${h.amount} ▶️ ${who}`
+        : `[${fmtDate(h.date)}] ➕ ${h.amount} ◀️ ${who}`;
+    }).join('\n');
+
+    await ctx.answerCallbackQuery();
+    await bot.api.sendMessage(ctx.callbackQuery.message.chat.id, text);
+  });
+
+  // ---------- История: дуэли (заглушка до появления дуэлей) ----------
+  bot.callbackQuery('h_duels', (ctx) => ctx.answerCallbackQuery());
+
   // ---------- Крутить (и «го») ----------
   bot.hears(/^\s*(?:крутить|крутити|spin|го|go)\s*$/i, async (ctx) => {
     const p = prof(ctx);
@@ -390,6 +451,9 @@ function installRoulette(bot, deps) {
     const n = Math.floor(Math.random() * 37);
     const color = numberColor(n);
     const emoji = COLOR_EMOJI[color];
+    if (!Array.isArray(p.spinLog)) p.spinLog = [];
+    p.spinLog.unshift(`${n}${emoji}`);
+    if (p.spinLog.length > 10) p.spinLog.length = 10;
 
     // Выплаты (ставки уже списаны при приёме)
     let returned = 0;
