@@ -7,6 +7,7 @@
 const MIN_BET = 1;
 const MAX_BET = 2147483648;
 const MAX_ROUND_TOTAL = 2147483648;
+const MAX_ROUND_BETS = 100; // максимум ставок (строк) в одном раунде
 
 const SPIN_COOLDOWN_SEC = 8; // задержка между спинами, секунд
 
@@ -30,7 +31,7 @@ const RT = {
   btnTransfers: { ru: '💸Переводы', uk: '💸Перекази', en: '💸Transfers' },
   btnDuels:     { ru: '⚔️Дуэли',   uk: '⚔️Дуелі',    en: '⚔️Duels' },
   badAmount: {
-    ru: `❌ Ставка должна быть числом от ${MIN_BET} до ${MAX_BET}.`,
+    u: `❌ Ставка должна быть числом от ${MIN_BET} до ${MAX_BET}.`,
     uk: `❌ Ставка має бути числом від ${MIN_BET} до ${MAX_BET}.`,
     en: `❌ The bet must be between ${MIN_BET} and ${MAX_BET}.`
   },
@@ -78,6 +79,21 @@ const RT = {
     ru: `❌ Суммарные ставки за раунд не могут превышать ${MAX_ROUND_TOTAL} GRAM.`,
     uk: `❌ Сумарні ставки за раунд не можуть перевищувати ${MAX_ROUND_TOTAL} GRAM.`,
     en: `❌ Total bets per round cannot exceed ${MAX_ROUND_TOTAL} GRAM.`
+  },
+  betsMax: {
+    ru: '❌ В одном раунде не больше 100 ставок.',
+    uk: '❌ В одному раунді не більше 100 ставок.',
+    en: '❌ No more than 100 bets per round.'
+  },
+  roundMax: {
+    ru: 'В одном раунде можно сделать не больше 100 ставок.',
+    uk: 'В одному раунді можна зробити не більше 100 ставок.',
+    en: 'You can place no more than 100 bets in one round.'
+  },
+  betsPartial: {
+    ru: (x, y) => `Принято ${x} из ${y} ставок.`,
+    uk: (x, y) => `Прийнято ${x} з ${y} ставок.`,
+    en: (x, y) => `Accepted ${x} of ${y} bets.`
   },
   repeatNo: {
     ru: '❌ Нет предыдущей ставки.',
@@ -174,25 +190,19 @@ function installRoulette(bot, deps) {
     return `${RT.betsHeader[p.lang]}\n${lines.join('\n')}`;
   }
 
-  // Разбор ставки: "10 красное", "10 к", "5 ч", "100 17", "50 5-10", "20 odd", "20 even"
-  function parseBet(text) {
-    const m = text.trim().match(/^(\d+)\s+(\S+)$/i);
-    if (!m) return null;
-
-    const amount = parseInt(m[1], 10);
-    const w = m[2].toLowerCase();
-
+  // Разбор одного токена ставки: "красное", "к", "17", "5-10", "odd", "even"
+  function parseToken(w) {
     if (['к', 'красное', 'красн', 'red', 'червоне', 'черв'].includes(w)) {
-      return { amount, disp: 'RED', k: 18, covers: (n) => numberColor(n) === 'red' };
+      return { disp: 'RED', k: 18, covers: (n) => numberColor(n) === 'red' };
     }
     if (['ч', 'черное', 'черн', 'чёрное', 'black', 'чорне', 'чорн'].includes(w)) {
-      return { amount, disp: 'BLACK', k: 18, covers: (n) => numberColor(n) === 'black' };
+      return { disp: 'BLACK', k: 18, covers: (n) => numberColor(n) === 'black' };
     }
     if (['н', 'odd', 'нечет', 'нечёт', 'непарні', 'непарне'].includes(w)) {
-      return { amount, disp: 'ODD', k: 18, covers: (n) => n !== 0 && n % 2 === 1 };
+      return { disp: 'ODD', k: 18, covers: (n) => n !== 0 && n % 2 === 1 };
     }
     if (['чт', 'чет', 'чёт', 'even', 'четное', 'чётное', 'парні', 'парне'].includes(w)) {
-      return { amount, disp: 'EVEN', k: 18, covers: (n) => n !== 0 && n % 2 === 0 };
+      return { disp: 'EVEN', k: 18, covers: (n) => n !== 0 && n % 2 === 0 };
     }
 
     const rng = w.match(/^(\d+)-(\d+)$/);
@@ -201,40 +211,141 @@ function installRoulette(bot, deps) {
       let b = parseInt(rng[2], 10);
       if (a > b) [a, b] = [b, a];
       if (a < 0 || b > 36) return null;
-      return { amount, disp: `${a}-${b}`, k: b - a + 1, covers: (n) => n >= a && n <= b };
+      return { disp: `${a}-${b}`, k: b - a + 1, covers: (n) => n >= a && n <= b };
     }
 
     if (/^\d+$/.test(w)) {
       const num = parseInt(w, 10);
       if (num > 36) return null;
-      return { amount, disp: String(num), k: 1, covers: (n) => n === num };
+      return { disp: String(num), k: 1, covers: (n) => n === num };
     }
 
     return null;
   }
 
+  // Разбор одного токена ставки: "красное", "к", "17", "5-10", "odd", "even"
+  function parseToken(w) {
+    if (['к', 'красное', 'красн', 'red', 'червоне', 'черв'].includes(w)) {
+      return { disp: 'RED', k: 18, covers: (n) => numberColor(n) === 'red' };
+    }
+    if (['ч', 'черное', 'черн', 'чёрное', 'black', 'чорне', 'чорн'].includes(w)) {
+      return { disp: 'BLACK', k: 18, covers: (n) => numberColor(n) === 'black' };
+    }
+    if (['н', 'odd', 'нечет', 'нечёт', 'непарні', 'непарне'].includes(w)) {
+      return { disp: 'ODD', k: 18, covers: (n) => n !== 0 && n % 2 === 1 };
+    }
+    if (['чт', 'чет', 'чёт', 'even', 'четное', 'чётное', 'парні', 'парне'].includes(w)) {
+      return { disp: 'EVEN', k: 18, covers: (n) => n !== 0 && n % 2 === 0 };
+    }
+
+    const rng = w.match(/^(\d+)-(\d+)$/);
+    if (rng) {
+      let a = parseInt(rng[1], 10);
+      let b = parseInt(rng[2], 10);
+      if (a > b) [a, b] = [b, a];
+      if (a < 0 || b > 36) return null;
+      return { disp: `${a}-${b}`, k: b - a + 1, covers: (n) => n >= a && n <= b };
+    }
+
+    if (/^\d+$/.test(w)) {
+      const num = parseInt(w, 10);
+      if (num > 36) return null;
+      return { disp: String(num), k: 1, covers: (n) => n === num };
+    }
+
+    return null;
+  }
+
+  // Разбор ставки: "10 красное", "100 17", "50 5-10", "10 1-3 2-5", "20 odd"
+  function parseBet(text) {
+    const tokens = text.trim().toLowerCase().split(/\s+/);
+    if (tokens.length < 2) return null;
+    const amount = parseInt(tokens[0], 10);
+    if (!/^\d+$/.test(tokens[0]) || Number.isNaN(amount)) return null;
+
+    const parsed = tokens.slice(1).map(parseToken);
+    if (parsed.some((b) => !b)) return null; // хоть один токен не ставка — всё сообщение не ставка
+
+    return { amount, bets: parsed };
+  }
+
+  // Добавить ставку в раунд: одинаковые (по disp) складываются в одну строку
+  function addBet(round, bet) {
+    const same = round.bets.find((b) => b.disp === bet.disp);
+    if (same) {
+      same.amount += bet.amount;
+      return same;
+    }
+    if (round.bets.length >= MAX_ROUND_BETS) return null;
+    round.bets.push(bet);
+    return bet;
+  }
+
+  // Сколько НОВЫХ строк ставок добавит такой набор (повторы не считаются)
+  function newBetsCount(round, snapshot) {
+    return snapshot.filter((b) => !round.bets.some((x) => x.disp === b.disp)).length;
+  }
+
   // ---------- Приём ставок (сразу списываем монеты) ----------
-  bot.hears(/^\d+\s+\S+$/i, (ctx, next) => {
+  bot.hears(/^\d+(?:\s+\S+)+$/i, (ctx, next) => {
     const bet = parseBet(ctx.message.text);
     if (!bet) return next(); // это не ставка — передаём дальше
 
     const p = prof(ctx);
+    const { amount, bets } = bet;
 
-    if (bet.k >= 37) return ctx.reply(RT.fullCover[p.lang]);
-    if (bet.amount < MIN_BET || bet.amount > MAX_BET) {
+    for (const b of bets) {
+      if (b.k >= 37) return ctx.reply(RT.fullCover[p.lang]);
+    }
+    if (amount < MIN_BET || amount > MAX_BET) {
       return ctx.reply(RT.badAmount[p.lang]);
     }
-    if (p.gramBalance < bet.amount) {
-      return ctx.reply(RT.notEnough[p.lang](p.gramBalance));
-    }
-
-    p.gramBalance -= bet.amount; // списываем сразу
-    saveData();
 
     const round = getRound(ctx.chat.id, ctx.from.id);
-    round.bets.push(bet);
 
-    ctx.reply(RT.betTaken[p.lang](userMention(p), bet.disp, bet.amount), {
+    // Схлопываем одинаковые токены внутри сообщения: label -> суммарная ставка
+    const merged = new Map();
+    for (const b of bets) {
+      const cur = merged.get(b.disp);
+      if (cur) cur.amount += amount;
+      else merged.set(b.disp, { amount, ...b });
+    }
+
+    // Раскладываем по свободным слотам: доливки в существующие ставки
+    // слотов не занимают и принимаются всегда, новые — пока есть место
+    let slots = MAX_ROUND_BETS - round.bets.length;
+    const entries = [...merged.values()];
+    const accepted = [];
+    let dropped = 0;
+    for (const e of entries) {
+      if (round.bets.some((x) => x.disp === e.disp)) {
+        accepted.push(e); // доливка в уже стоящую ставку
+      } else if (slots > 0) {
+        accepted.push(e);
+        slots--;
+      } else {
+        dropped++;
+      }
+    }
+
+    const total = accepted.reduce((s, e) => s + e.amount, 0);
+    if (totalOf(round) + total > MAX_ROUND_TOTAL) return ctx.reply(RT.totalMax[p.lang]);
+    if (p.gramBalance < total) return ctx.reply(RT.notEnough[p.lang](p.gramBalance));
+
+    p.gramBalance -= total; // списываем только за принятые
+    saveData();
+
+    const lines = accepted.map((e) => {
+      const placed = addBet(round, e);
+      return RT.betTaken[p.lang](userMention(p), placed.disp, placed.amount);
+    });
+
+    let text = lines.join('\n');
+    if (dropped > 0) {
+      if (text) text += '\n\n';
+      text += `${RT.betsPartial[p.lang](accepted.length, entries.length)}\n${RT.roundMax[p.lang]}`;
+    }
+    ctx.reply(text, {
       reply_to_message_id: ctx.message.message_id,
       parse_mode: 'HTML'
     });
@@ -246,7 +357,7 @@ function installRoulette(bot, deps) {
     const round = getRound(ctx.chat.id, ctx.from.id);
     if (!round.bets.length) return ctx.reply(RT.betsEmpty[p.lang]);
 
-    ctx.reply(betsListText(p, round), {
+    ctx.reply(betsListTexnt(p, round), {
       parse_mode: 'HTML',
       reply_markup: betsKeyboard(p.lang)
     });
@@ -266,37 +377,42 @@ function installRoulette(bot, deps) {
     });
   });
 
-  // ---------- Удвоить ----------
   function doDouble(p, round) {
     // Ставок в раунде нет (после спина) — удваиваем прошлую ставку
     if (!round.bets.length) {
       if (!round.last.length) return { err: RT.doubleNo[p.lang] };
 
-      const cost = round.last.reduce((s, b) => s + b.amount, 0);
+      const snapshot = round.last.map((b) => ({ ...b }));
+      const cost = snapshot.reduce((s, b) => s + b.amount, 0);
       if (cost * 2 > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
+      if (round.bets.length + newBetsCount(round, snapshot) > MAX_ROUND_BETS) {
+        return { err: RT.betsMax[p.lang] };
+      }
       if (p.gramBalance < cost) return { err: RT.notEnough[p.lang](p.gramBalance) };
 
       p.gramBalance -= cost;
-      round.last.forEach((b) => round.bets.push({ ...b }));
+      snapshot.forEach((b) => addBet(round, b));
       saveData();
 
-      return { msgs: round.last.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+      return { msgs: snapshot.map((b) =>
+        RT.betTaken[p.lang](userMention(p), round.bets.find((x) => x.disp === b.disp).disp,
+          round.bets.find((x) => x.disp === b.disp).amount)) };
     }
 
-    // Ставки есть — добавляем второй такой же набор
+    // Ставки есть — второй такой же набор сливается с текущим
     const total = totalOf(round);
     if (total * 2 > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
     if (p.gramBalance < total) return { err: RT.notEnough[p.lang](p.gramBalance) };
 
     p.gramBalance -= total;
-    const added = round.bets.map((b) => ({ ...b }));
-    added.forEach((b) => round.bets.push(b));
+    const snapshot = round.bets.map((b) => ({ ...b }));
+    snapshot.forEach((b) => addBet(round, b));
     saveData();
 
-    return { msgs: added.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+    return { msgs: snapshot.map((b) =>
+      RT.betTaken[p.lang](userMention(p), b.disp, round.bets.find((x) => x.disp === b.disp).amount)) };
   }
 
-  // ---------- Повторить ----------
   function doRepeat(p, round) {
     if (!round.last.length) return { err: RT.repeatNo[p.lang] };
 
@@ -304,13 +420,17 @@ function installRoulette(bot, deps) {
     const cost = snapshot.reduce((s, b) => s + b.amount, 0);
 
     if (totalOf(round) + cost > MAX_ROUND_TOTAL) return { err: RT.totalMax[p.lang] };
+    if (round.bets.length + newBetsCount(round, snapshot) > MAX_ROUND_BETS) {
+      return { err: RT.betsMax[p.lang] };
+    }
     if (p.gramBalance < cost) return { err: RT.notEnough[p.lang](p.gramBalance) };
 
     p.gramBalance -= cost;
-    snapshot.forEach((b) => round.bets.push(b));
+    snapshot.forEach((b) => addBet(round, b));
     saveData();
 
-    return { msgs: snapshot.map((b) => RT.betTaken[p.lang](userMention(p), b.disp, b.amount)) };
+    return { msgs: snapshot.map((b) =>
+      RT.betTaken[p.lang](userMention(p), b.disp, round.bets.find((x) => x.disp === b.disp).amount)) };
   }
 
   bot.hears(/^\s*(?:удвоить|подвоїти|double)\s*$/i, async (ctx) => {
