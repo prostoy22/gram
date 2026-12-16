@@ -9,7 +9,7 @@ const MAX_BET = 2147483648;
 const MAX_ROUND_TOTAL = 2147483648;
 const MAX_ROUND_BETS = 100; // максимум ставок (строк) в одном раунде
 
-const SPIN_COOLDOWN_SEC = 8; // задержка между спинами, секунд
+const SPIN_COOLDOWN_SEC = 10; // задержка между спинами, секунд
 
 const SPIN_GIF_FILE_ID = 'CgACAgQAAyEFAAMBUEaljgACAR1rF7NfEQvs5KsxmzbDnq3nkpVPVwAC2gMAAg6jRFGRSpebHF3rrT0E';
 
@@ -31,7 +31,7 @@ const RT = {
   btnTransfers: { ru: '💸Переводы', uk: '💸Перекази', en: '💸Transfers' },
   btnDuels:     { ru: '⚔️Дуэли',   uk: '⚔️Дуелі',    en: '⚔️Duels' },
   badAmount: {
-    u: `❌ Ставка должна быть числом от ${MIN_BET} до ${MAX_BET}.`,
+    ru: `❌ Ставка должна быть числом от ${MIN_BET} до ${MAX_BET}.`,
     uk: `❌ Ставка має бути числом від ${MIN_BET} до ${MAX_BET}.`,
     en: `❌ The bet must be between ${MIN_BET} and ${MAX_BET}.`
   },
@@ -81,9 +81,9 @@ const RT = {
     en: `❌ Total bets per round cannot exceed ${MAX_ROUND_TOTAL} GRAM.`
   },
   betsMax: {
-    ru: '❌ В одном раунде не больше 100 ставок.',
-    uk: '❌ В одному раунді не більше 100 ставок.',
-    en: '❌ No more than 100 bets per round.'
+    ru: 'Максимальное количество ставок: 100.',
+    uk: 'Максимальна кількість ставок: 100.',
+    en: 'Maximum number of bets: 100.'
   },
   roundMax: {
     ru: 'В одном раунде можно сделать не больше 100 ставок.',
@@ -177,8 +177,8 @@ function installRoulette(bot, deps) {
   function betsKeyboard(lang) {
     return {
       inline_keyboard: [[
-        { text: RT.btnRepeat[lang], callback_data: 'r_repeat' },
-        { text: RT.btnDouble[lang], callback_data: 'r_double' }
+        { text: RT.btnRepeat[lang], callback_data: 'r_repeat', style: 'primary' },
+        { text: RT.btnDouble[lang], callback_data: 'r_double', style: 'primary' }
       ]]
     };
   }
@@ -188,39 +188,6 @@ function installRoulette(bot, deps) {
       RT.betLine[p.lang](userMention(p), b.amount, b.disp)
     );
     return `${RT.betsHeader[p.lang]}\n${lines.join('\n')}`;
-  }
-
-  // Разбор одного токена ставки: "красное", "к", "17", "5-10", "odd", "even"
-  function parseToken(w) {
-    if (['к', 'красное', 'красн', 'red', 'червоне', 'черв'].includes(w)) {
-      return { disp: 'RED', k: 18, covers: (n) => numberColor(n) === 'red' };
-    }
-    if (['ч', 'черное', 'черн', 'чёрное', 'black', 'чорне', 'чорн'].includes(w)) {
-      return { disp: 'BLACK', k: 18, covers: (n) => numberColor(n) === 'black' };
-    }
-    if (['н', 'odd', 'нечет', 'нечёт', 'непарні', 'непарне'].includes(w)) {
-      return { disp: 'ODD', k: 18, covers: (n) => n !== 0 && n % 2 === 1 };
-    }
-    if (['чт', 'чет', 'чёт', 'even', 'четное', 'чётное', 'парні', 'парне'].includes(w)) {
-      return { disp: 'EVEN', k: 18, covers: (n) => n !== 0 && n % 2 === 0 };
-    }
-
-    const rng = w.match(/^(\d+)-(\d+)$/);
-    if (rng) {
-      let a = parseInt(rng[1], 10);
-      let b = parseInt(rng[2], 10);
-      if (a > b) [a, b] = [b, a];
-      if (a < 0 || b > 36) return null;
-      return { disp: `${a}-${b}`, k: b - a + 1, covers: (n) => n >= a && n <= b };
-    }
-
-    if (/^\d+$/.test(w)) {
-      const num = parseInt(w, 10);
-      if (num > 36) return null;
-      return { disp: String(num), k: 1, covers: (n) => n === num };
-    }
-
-    return null;
   }
 
   // Разбор одного токена ставки: "красное", "к", "17", "5-10", "odd", "even"
@@ -287,64 +254,47 @@ function installRoulette(bot, deps) {
   }
 
   // ---------- Приём ставок (сразу списываем монеты) ----------
-  bot.hears(/^\d+(?:\s+\S+)+$/i, (ctx, next) => {
+  bot.hears(/^\d+(?:\s+\S+)+$/i, async (ctx, next) => {
     const bet = parseBet(ctx.message.text);
     if (!bet) return next(); // это не ставка — передаём дальше
 
     const p = prof(ctx);
-    const { amount, bets } = bet;
+    const round = getRound(ctx.chat.id, ctx.from.id);
 
-    for (const b of bets) {
+    // Лимит по токенам ДО склейки: каждый номер занимает слот
+    if (round.bets.length + bet.bets.length > MAX_ROUND_BETS) {
+      return ctx.reply(RT.betsMax[p.lang]);
+    }
+
+    for (const b of bet.bets) {
       if (b.k >= 37) return ctx.reply(RT.fullCover[p.lang]);
     }
-    if (amount < MIN_BET || amount > MAX_BET) {
+    if (bet.amount < MIN_BET || bet.amount > MAX_BET) {
       return ctx.reply(RT.badAmount[p.lang]);
     }
 
-    const round = getRound(ctx.chat.id, ctx.from.id);
-
-    // Схлопываем одинаковые токены внутри сообщения: label -> суммарная ставка
-    const merged = new Map();
-    for (const b of bets) {
-      const cur = merged.get(b.disp);
-      if (cur) cur.amount += amount;
-      else merged.set(b.disp, { amount, ...b });
-    }
-
-    // Раскладываем по свободным слотам: доливки в существующие ставки
-    // слотов не занимают и принимаются всегда, новые — пока есть место
-    let slots = MAX_ROUND_BETS - round.bets.length;
-    const entries = [...merged.values()];
-    const accepted = [];
-    let dropped = 0;
-    for (const e of entries) {
-      if (round.bets.some((x) => x.disp === e.disp)) {
-        accepted.push(e); // доливка в уже стоящую ставку
-      } else if (slots > 0) {
-        accepted.push(e);
-        slots--;
-      } else {
-        dropped++;
-      }
-    }
-
-    const total = accepted.reduce((s, e) => s + e.amount, 0);
+    const total = bet.amount * bet.bets.length;
     if (totalOf(round) + total > MAX_ROUND_TOTAL) return ctx.reply(RT.totalMax[p.lang]);
     if (p.gramBalance < total) return ctx.reply(RT.notEnough[p.lang](p.gramBalance));
 
-    p.gramBalance -= total; // списываем только за принятые
+    p.gramBalance -= total;
     saveData();
 
-    const lines = accepted.map((e) => {
-      const placed = addBet(round, e);
-      return RT.betTaken[p.lang](userMention(p), placed.disp, placed.amount);
-    });
-
-    let text = lines.join('\n');
-    if (dropped > 0) {
-      if (text) text += '\n\n';
-      text += `${RT.betsPartial[p.lang](accepted.length, entries.length)}\n${RT.roundMax[p.lang]}`;
+    // Одинаковые номера внутри сообщения складываются в одну строку
+    const merged = new Map();
+    for (const b of bet.bets) {
+      const cur = merged.get(b.disp);
+      if (cur) cur.amount += bet.amount;
+      else merged.set(b.disp, { amount: bet.amount, ...b });
     }
+
+    // Каждое сообщение — свои строки: между сообщениями НЕ склеиваем
+    const entries = [...merged.values()];
+    for (const e of entries) round.bets.push(e);
+
+    const text = entries.map((e) =>
+      RT.betTaken[p.lang](userMention(p), e.disp, e.amount)
+    ).join('\n');
     ctx.reply(text, {
       reply_to_message_id: ctx.message.message_id,
       parse_mode: 'HTML'
@@ -357,7 +307,7 @@ function installRoulette(bot, deps) {
     const round = getRound(ctx.chat.id, ctx.from.id);
     if (!round.bets.length) return ctx.reply(RT.betsEmpty[p.lang]);
 
-    ctx.reply(betsListTexnt(p, round), {
+    ctx.reply(betsListText(p, round), {
       parse_mode: 'HTML',
       reply_markup: betsKeyboard(p.lang)
     });

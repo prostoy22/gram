@@ -52,8 +52,13 @@ function getProfile(id, name, username) {
     data.users[id].lang = 'ru';
     saveData();
   }
-  if (username && data.users[id].username !== username) {
-    data.users[id].username = username;
+  if (name && data.users[id].name !== name) {
+    data.users[id].name = name;
+    saveData();
+  }
+  const newUsername = username || null;
+  if (data.users[id].username !== newUsername) {
+    data.users[id].username = newUsername;
     saveData();
   }
   return data.users[id];

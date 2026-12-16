@@ -7,6 +7,7 @@ const { escapeHtml, displayName, userMention } = require('./helpers');
 const { generateCode, generateCaptchaImage } = require('./captcha');
 const { GAMES_TEXTS } = require('./games');
 const { installRoulette } = require('./roulette');
+const { installMines } = require('./mines');
 
 const bot = new Bot(process.env.BOT_TOKEN);
 
@@ -724,6 +725,9 @@ bot.catch((err) => {
 
 // ---------- Рулетка ----------
 installRoulette(bot, { saveData, getProfile, addHistory, userMention, escapeHtml });
+
+// ---------- Мины ----------
+installMines(bot, { saveData, getProfile, addHistory, userMention });
 
 // ---------- Временный перехватчик file_id (потом удалить) ----------
 let fileidMode = false;
