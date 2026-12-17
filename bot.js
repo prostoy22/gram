@@ -2,8 +2,8 @@ require('dotenv').config();
 const { Bot, InputFile } = require('grammy');
 
 const { BONUS_AMOUNT, BONUS_COOLDOWN_MS, CAPTCHA_TTL_MS, ADMIN_ID } = require('./config');
-const { data, saveData, getProfile, addHistory } = require('./data');
-const { escapeHtml, displayName, userMention } = require('./helpers');
+const { data, saveData, getProfile, addHistory, getTop } = require('./data');
+const { escapeHtml, displayName, userMention, fmtNum } = require('./helpers');
 const { generateCode, generateCaptchaImage } = require('./captcha');
 const { GAMES_TEXTS } = require('./games');
 const { installRoulette } = require('./roulette');
@@ -399,9 +399,28 @@ bot.hears(hearsAny(L.policy), (ctx) =>
 bot.hears(/^(?:б|баланс|balance)$/i, (ctx) => {
   const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
   ctx.reply(
-    `${userMention(p)}\n${T.balanceLine[p.lang](p.gramBalance)}`,
+    `${userMention(p)}\n${T.balanceLine[p.lang](`<b>${fmtNum(p.gramBalance)}</b>`)}`,
     { parse_mode: 'HTML' }
   );
+});
+
+// ---------- Топ ----------
+const TOP_EMPTY = {
+  ru: '🏆 Топ пока пуст.',
+  uk: '🏆 Топ поки порожній.',
+  en: '🏆 The top is empty for now.'
+};
+
+bot.hears(/^(?:\/top|\/топ|топ|top)$/i, (ctx) => {
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const users = getTop(50);
+  if (!users.length) return ctx.reply(TOP_EMPTY[p.lang]);
+
+  const lines = users.map((u, i) => {
+    const name = escapeHtml(String(u.name || 'Игрок').slice(0, 24));
+    return `${i + 1}. ${name}  ${fmtNum(u.gramBalance)} GRAM`;
+  });
+  ctx.reply(lines.join('\n'));
 });
 
 // ---------- Выдача монет админу ----------

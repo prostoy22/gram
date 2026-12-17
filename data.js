@@ -76,4 +76,12 @@ function addHistory(profile, type, peer, amount, comment) {
   if (profile.history.length > 50) profile.history.length = 50;
 }
 
-module.exports = { data, saveData, getProfile, addHistory };
+// Топ пользователей по балансу GRAM
+function getTop(limit = 50) {
+  return Object.values(data.users)
+    .filter((p) => p.gramBalance > 0)
+    .sort((a, b) => b.gramBalance - a.gramBalance)
+    .slice(0, limit);
+}
+
+module.exports = { saveData, getProfile, getTop, /* остальное как было */ };
