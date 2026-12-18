@@ -737,6 +737,190 @@ bot.hears(hearsAny(L.games), (ctx) => {
   ctx.reply(GAMES_TEXTS[p.lang]);
 });
 
+// ---------- Джокер ----------
+const JOKER_MIN = 5;        // минимальная ставка
+const JOKER_MULT = 1.15;    // множитель за каждого джокера
+const SKULL_CHANCE = 1 / 3; // шанс черепа на карте
+
+const jokerGames = new Map(); // userId -> игра
+const CARD_BACK = '🎴';
+
+const JT = {
+  notAmount: `Минимальная ставка ${JOKER_MIN} GRAM`,
+  noMoney: '❌ Недостаточно GRAM на балансе.',
+  notYours: 'Это не ваша игра.',
+  opened: 'Поле уже открыто.',
+  started: (name, stake) => `${name}, вы начали игру джокер!\n💰 Ставка: ${fmtNum(stake)} GRAM`,
+  restored: (name, stake) => `${name}, игра восстановлена!\n💰 Ставка: ${fmtNum(stake)} GRAM`,
+  win: (m, amt) => `💸 Выигрыш: x${m} | ${fmtNum(amt)} GRAM`,
+  lost: (name, stake) => `${name}, вы проиграли!\n💰 Ставка: ${fmtNum(stake)} GRAM`,
+  take: '💸 Забрать выигрыш',
+  taken: (name, amt) => `${name}, вы забрали выигрыш!\n💰 Сумма: ${fmtNum(amt)} GRAM`,
+  refunded: (stake) => `❌ Игра отменена. Ставка ${fmtNum(stake)} GRAM возвращена.`
+};
+
+function rollCard() {
+  return Math.random() < SKULL_CHANCE ? 'skull' : 'joker';
+}
+
+function jokerMultText(mult) {
+  return mult.toFixed(2).replace('.', ',');
+}
+
+function jokerKeyboard(g) {
+  const kb = [];
+  // вскрытые ряды — мёртвые кнопки, только для вида
+  for (const row of g.rows) {
+    kb.push(row.map((v) => ({
+      text: v === 'joker' ? '🃏' : '💀',
+      callback_data: 'jk:seen'
+    })));
+  }
+  if (!g.finished) {
+    // текущий ряд — три закрытых поля
+    kb.push([0, 1, 2].map((i) => ({
+      text: CARD_BACK,
+      callback_data: `jk:${g.userId}:pick:${i}`
+    })));
+    // до первого джокера — красная отмена, после — зелёный забор выигрыша
+    if (g.mult > 1) {
+      kb.push([{ text: JT.take, callback_data: `jk:${g.userId}:take`, style: 'success' }]);
+    } else {
+      kb.push([{ text: '❌', callback_data: `jk:${g.userId}:cancel`, style: 'danger' }]);
+    }
+  }
+  return { inline_keyboard: kb };
+}
+
+function jokerWinLine(g, forceZero) {
+  if (g.mult > 1) {
+    return `\n${JT.win(jokerMultText(g.mult), Math.floor(g.stake * g.mult))}`;
+  }
+  return forceZero ? '\n💸 Выигрыш: x0 | 0 GRAM' : '';
+}
+
+function jokerText(g) {
+  return JT.started(g.mention, g.stake) + jokerWinLine(g, false);
+}
+
+bot.hears(/^(?:джокер|joker)\s+(.+)$/i, async (ctx) => {
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const amount = Math.floor(parseFloat(String(ctx.match[1]).replace(',', '.')));
+
+  if (!Number.isFinite(amount) || amount < JOKER_MIN) return ctx.reply(JT.notAmount);
+  if (p.gramBalance < amount) return ctx.reply(JT.noMoney);
+
+  // повторный «джокер» — присылаем текущую игру заново
+  if (jokerGames.has(p.id)) {
+    const old = jokerGames.get(p.id);
+    const text = JT.restored(old.mention, old.stake) + jokerWinLine(old, true);
+    const msg = await ctx.reply(text, {
+      reply_markup: jokerKeyboard(old),
+      parse_mode: 'HTML'
+    });
+    old.chatId = ctx.chat.id;
+    old.msgId = msg.message_id; // дальше игра правит новое сообщение, старое остаётся историей
+    return;
+  }
+
+  p.gramBalance -= amount;
+  saveData();
+
+  const g = {
+    userId: p.id,
+    mention: userMention(p),
+    stake: amount,
+    mult: 1,
+    rows: [],      // вскрытые ряды
+    finished: false
+  };
+  jokerGames.set(p.id, g);
+
+  const msg = await ctx.reply(JT.started(g.mention, amount), {
+    reply_markup: jokerKeyboard(g),
+    parse_mode: 'HTML'
+  });
+  g.chatId = ctx.chat.id;
+  g.msgId = msg.message_id;
+});
+
+bot.callbackQuery('jk:seen', (ctx) => ctx.answerCallbackQuery({ text: JT.opened }));
+
+bot.callbackQuery(/^jk:(\d+):cancel$/, async (ctx) => {
+  const uid = Number(ctx.match[1]);
+  const g = jokerGames.get(uid);
+  if (ctx.from.id !== uid) return ctx.answerCallbackQuery({ text: JT.notYours });
+  if (!g || g.finished || g.rows.length > 0) {
+    return ctx.answerCallbackQuery({ text: JT.opened });
+  }
+
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  p.gramBalance += g.stake;
+  saveData();
+  jokerGames.delete(uid);
+  await ctx.editMessageText(JT.refunded(g.stake), {
+    reply_markup: { inline_keyboard: [] },
+    parse_mode: 'HTML'
+  });
+  return ctx.answerCallbackQuery();
+});
+
+bot.callbackQuery(/^jk:(\d+):take$/, async (ctx) => {
+  const uid = Number(ctx.match[1]);
+  const g = jokerGames.get(uid);
+  if (ctx.from.id !== uid) return ctx.answerCallbackQuery({ text: JT.notYours });
+  if (!g || g.finished || g.mult <= 1) {
+    return ctx.answerCallbackQuery({ text: JT.opened });
+  }
+
+  const p = getProfile(ctx.from.id, ctx.from.first_name, ctx.from.username);
+  const win = Math.floor(g.stake * g.mult);
+  p.gramBalance += win;
+  saveData();
+  g.finished = true;
+  jokerGames.delete(uid);
+
+  await ctx.editMessageText(JT.taken(userMention(p), win), {
+    reply_markup: jokerKeyboard(g),
+    parse_mode: 'HTML'
+  });
+  return ctx.answerCallbackQuery();
+});
+
+bot.callbackQuery(/^jk:(\d+):pick:(\d)$/, async (ctx) => {
+  const uid = Number(ctx.match[1]);
+  const idx = Number(ctx.match[2]);
+  const g = jokerGames.get(uid);
+  if (ctx.from.id !== uid) return ctx.answerCallbackQuery({ text: JT.notYours });
+  if (!g || g.finished) return ctx.answerCallbackQuery({ text: JT.opened });
+
+  // выпадает карта, на которую нажали; соседние — для антуража
+  const picked = rollCard();
+  const row = [rollCard(), rollCard(), rollCard()];
+  row[idx] = picked;
+  g.rows.push(row);
+
+  // череп — ставка сгорает, конец; карты остаются на виду
+  if (picked === 'skull') {
+    g.finished = true;
+    jokerGames.delete(uid);
+    await ctx.editMessageText(JT.lost(g.mention, g.stake), {
+      reply_markup: jokerKeyboard(g),
+      parse_mode: 'HTML'
+    });
+    return ctx.answerCallbackQuery();
+  }
+
+  // джокер — множитель растёт за каждого джокера в ряду
+  for (const v of row) if (v === 'joker') g.mult *= JOKER_MULT;
+
+  await ctx.editMessageText(jokerText(g), {
+    reply_markup: jokerKeyboard(g),
+    parse_mode: 'HTML'
+  });
+  return ctx.answerCallbackQuery();
+});
+
 // ---------- Обработка ошибок ----------
 bot.catch((err) => {
   console.error('Ошибка бота:', err.message);
